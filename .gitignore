@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# NuroTrace - Model files (binary blobs)
+models/*.task
+
+# Virtual environment
+.venv/

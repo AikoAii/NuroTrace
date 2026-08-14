@@ -1,70 +1,82 @@
 """
-anchors.py — Fingertip anchor extraction and fail-safe handling.
+anchors.py — Two-hand Holo Motion anchor extraction and fail-safe handling.
 
-Responsibility: Given a list of 21 hand landmarks, isolate the 4 target
-fingertip landmarks (Index, Middle, Ring, Pinky), convert them to pixel
-coordinates, and handle the case where fewer than 4 are usable.
+Responsibility: Redefine the 4 anchor points based on Left and Right hands:
+- Top-Left (TL): Left Hand Index Tip (8)
+- Top-Right (TR): Right Hand Index Tip (8)
+- Bottom-Right (BR): Right Hand Thumb Tip (4)
+- Bottom-Left (BL): Left Hand Thumb Tip (4)
 """
 
 from __future__ import annotations
 
-# ── Target landmark indices (MediaPipe 21-point hand model) ───
-# See: https://ai.google.dev/edge/mediapipe/solutions/vision/hand_landmarker
-FINGERTIP_INDICES = {
-    "index":  8,
-    "middle": 12,
-    "ring":   16,
-    "pinky":  20,
-}
+# Landmark indices
+THUMB_TIP = 4
+INDEX_TIP = 8
 
-# Minimum visibility/presence threshold.  Landmarks below this are
-# considered unreliable and excluded from the anchor set.
+# Minimum visibility/presence threshold.
 _MIN_PRESENCE = 0.5
 
 
-def extract_anchors(
-    landmarks,
+def extract_two_hand_anchors(
+    result,
     frame_w: int,
     frame_h: int,
     min_presence: float = _MIN_PRESENCE,
 ) -> list[tuple[int, int]] | None:
     """
-    Extract the 4 fingertip anchor points as pixel coordinates.
+    Extract 4-point anchors from Left and Right hand landmarks.
 
-    Args:
-        landmarks:    A single hand's list of NormalizedLandmark (len 21).
-        frame_w:      Frame width in pixels.
-        frame_h:      Frame height in pixels.
-        min_presence: Minimum `presence` score to accept a landmark.
-                      Set to 0.0 to accept all landmarks unconditionally.
+    Order of returned corners (clockwise for warpPerspective):
+    [Top-Left, Top-Right, Bottom-Right, Bottom-Left]
+
+    Top-Left:     Left Hand Index (8)
+    Top-Right:    Right Hand Index (8)
+    Bottom-Right: Right Hand Thumb (4)
+    Bottom-Left:  Left Hand Thumb (4)
 
     Returns:
-        A list of exactly 4 (px_x, px_y) tuples in the order
-        [index, middle, ring, pinky], or **None** if fewer than 4
-        fingertips pass the presence threshold.
-
-        Returning None is the fail-safe: callers must NOT attempt
-        perspective transforms with < 4 points (would crash
-        cv2.getPerspectiveTransform).
+        List of exactly 4 (x, y) pixel coordinates, or None if either hand is
+        missing or landmark presence is too low.
     """
-    if len(landmarks) < 21:
+    # Fail-safe: We need at least 2 hands detected to form a quad.
+    if not result.hand_landmarks or len(result.hand_landmarks) < 2:
         return None
 
-    anchors: list[tuple[int, int]] = []
+    left_hand_lms = None
+    right_hand_lms = None
 
-    for name, idx in FINGERTIP_INDICES.items():
-        lm = landmarks[idx]
+    # Identify hands based on MediaPipe handedness classification
+    for i, hand_lms in enumerate(result.hand_landmarks):
+        if i >= len(result.handedness) or not result.handedness[i]:
+            continue
 
-        # Check presence if the field is available and non-None.
+        hand_type = result.handedness[i][0].category_name
+
+        if hand_type == "Left":
+            left_hand_lms = hand_lms
+        elif hand_type == "Right":
+            right_hand_lms = hand_lms
+
+    # Both hands must be detected
+    if left_hand_lms is None or right_hand_lms is None:
+        return None
+
+    # Helper to validate and convert a landmark to pixel coords
+    def get_pixel_coords(lm) -> tuple[int, int] | None:
         presence = getattr(lm, "presence", None)
         if presence is not None and presence < min_presence:
-            # This fingertip is not reliably visible.
             return None
+        return int(lm.x * frame_w), int(lm.y * frame_h)
 
-        px_x = int(lm.x * frame_w)
-        px_y = int(lm.y * frame_h)
-        anchors.append((px_x, px_y))
+    # Extract the 4 required points
+    tl = get_pixel_coords(left_hand_lms[INDEX_TIP])
+    tr = get_pixel_coords(right_hand_lms[INDEX_TIP])
+    br = get_pixel_coords(right_hand_lms[THUMB_TIP])
+    bl = get_pixel_coords(left_hand_lms[THUMB_TIP])
 
-    # Sanity: we must have exactly 4 points.
-    assert len(anchors) == 4, f"Expected 4 anchors, got {len(anchors)}"
-    return anchors
+    # If any required point is invalid/unreliable, return None
+    if tl is None or tr is None or br is None or bl is None:
+        return None
+
+    return [tl, tr, br, bl]

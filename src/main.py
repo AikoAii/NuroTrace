@@ -12,7 +12,8 @@ import numpy as np
 
 from camera import init_capture, release_capture
 from tracker import create_landmarker, detect
-from anchors import extract_anchors
+from anchors import extract_two_hand_anchors
+from geometry import create_placeholder, draw_quad, warp_overlay
 
 # ── Constants ─────────────────────────────────────────────────
 WINDOW_NAME = "NuroTrace"
@@ -34,7 +35,7 @@ ANCHOR_RADIUS = 8
 ANCHOR_COLOR = (255, 0, 255)       # Magenta — stands out from green.
 ANCHOR_THICKNESS = -1              # Filled circle.
 ANCHOR_LABEL_COLOR = (255, 255, 255)
-ANCHOR_NAMES = ["IDX", "MID", "RNG", "PNK"]
+ANCHOR_NAMES = ["TL", "TR", "BR", "BL"]
 
 # MediaPipe hand skeleton connections (21 landmarks, 0-indexed).
 # Defined here to avoid importing mediapipe drawing utils.
@@ -103,6 +104,10 @@ def run() -> None:
     cap = init_capture(device_index=0, width=640, height=480)
     landmarker = create_landmarker(num_hands=2)
 
+    # Create the placeholder overlay ONCE (not per-frame).
+    placeholder = create_placeholder()
+    print(f"[NuroTrace] Placeholder: {placeholder.shape} BGRA")
+
     prev_time = time.perf_counter()
     fps = 0.0
     frame_count = 0
@@ -128,30 +133,34 @@ def run() -> None:
             timestamp_ms = int(time.perf_counter() * 1000)
             result = detect(landmarker, rgb_frame, timestamp_ms)
 
-            # ── Draw debug landmarks + anchors ──────────────
+            # ── Draw debug landmarks ──────────────────────────
             if result.hand_landmarks:
                 for hand_lms in result.hand_landmarks:
                     pixel_coords = _landmarks_to_pixels(hand_lms, frame_w, frame_h)
                     _draw_landmarks(frame, pixel_coords)
 
-                    # Extract the 4 fingertip anchors.
-                    anchors = extract_anchors(hand_lms, frame_w, frame_h)
+                # ── Extract Two-Hand Holo Motion Anchors ───────
+                anchors = extract_two_hand_anchors(result, frame_w, frame_h)
 
-                    if anchors is not None:
-                        # Draw anchor points (larger, magenta) on top.
-                        for i, (ax, ay) in enumerate(anchors):
-                            cv2.circle(
-                                frame, (ax, ay),
-                                ANCHOR_RADIUS, ANCHOR_COLOR,
-                                ANCHOR_THICKNESS, cv2.LINE_AA,
-                            )
-                            # Label each anchor.
-                            cv2.putText(
-                                frame, ANCHOR_NAMES[i],
-                                (ax + 10, ay - 5),
-                                FONT, 0.4, ANCHOR_LABEL_COLOR,
-                                1, cv2.LINE_AA,
-                            )
+                if anchors is not None:
+                    # Draw hologram quad outline + warp perspective overlay.
+                    draw_quad(frame, anchors)
+                    warp_overlay(frame, placeholder, anchors)
+
+                    # Draw anchor points (larger, magenta) on top.
+                    for i, (ax, ay) in enumerate(anchors):
+                        cv2.circle(
+                            frame, (ax, ay),
+                            ANCHOR_RADIUS, ANCHOR_COLOR,
+                            ANCHOR_THICKNESS, cv2.LINE_AA,
+                        )
+                        # Label each anchor.
+                        cv2.putText(
+                            frame, ANCHOR_NAMES[i],
+                            (ax + 10, ay - 5),
+                            FONT, 0.4, ANCHOR_LABEL_COLOR,
+                            1, cv2.LINE_AA,
+                        )
 
             # ── FPS calculation (wall-clock delta) ────────────
             curr_time = time.perf_counter()

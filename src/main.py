@@ -12,6 +12,7 @@ import numpy as np
 
 from camera import init_capture, release_capture
 from tracker import create_landmarker, detect
+from anchors import extract_anchors
 
 # ── Constants ─────────────────────────────────────────────────
 WINDOW_NAME = "NuroTrace"
@@ -27,6 +28,13 @@ LANDMARK_COLOR = (0, 255, 0)       # Green dots for all 21 landmarks.
 LANDMARK_THICKNESS = -1            # Filled circle.
 CONNECTION_COLOR = (200, 200, 200) # Light grey for skeleton lines.
 CONNECTION_THICKNESS = 1
+
+# Anchor (fingertip) rendering — visually distinct from debug landmarks.
+ANCHOR_RADIUS = 8
+ANCHOR_COLOR = (255, 0, 255)       # Magenta — stands out from green.
+ANCHOR_THICKNESS = -1              # Filled circle.
+ANCHOR_LABEL_COLOR = (255, 255, 255)
+ANCHOR_NAMES = ["IDX", "MID", "RNG", "PNK"]
 
 # MediaPipe hand skeleton connections (21 landmarks, 0-indexed).
 # Defined here to avoid importing mediapipe drawing utils.
@@ -120,11 +128,30 @@ def run() -> None:
             timestamp_ms = int(time.perf_counter() * 1000)
             result = detect(landmarker, rgb_frame, timestamp_ms)
 
-            # ── Draw debug landmarks ─────────────────────────
+            # ── Draw debug landmarks + anchors ──────────────
             if result.hand_landmarks:
                 for hand_lms in result.hand_landmarks:
                     pixel_coords = _landmarks_to_pixels(hand_lms, frame_w, frame_h)
                     _draw_landmarks(frame, pixel_coords)
+
+                    # Extract the 4 fingertip anchors.
+                    anchors = extract_anchors(hand_lms, frame_w, frame_h)
+
+                    if anchors is not None:
+                        # Draw anchor points (larger, magenta) on top.
+                        for i, (ax, ay) in enumerate(anchors):
+                            cv2.circle(
+                                frame, (ax, ay),
+                                ANCHOR_RADIUS, ANCHOR_COLOR,
+                                ANCHOR_THICKNESS, cv2.LINE_AA,
+                            )
+                            # Label each anchor.
+                            cv2.putText(
+                                frame, ANCHOR_NAMES[i],
+                                (ax + 10, ay - 5),
+                                FONT, 0.4, ANCHOR_LABEL_COLOR,
+                                1, cv2.LINE_AA,
+                            )
 
             # ── FPS calculation (wall-clock delta) ────────────
             curr_time = time.perf_counter()

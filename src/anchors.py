@@ -1,50 +1,43 @@
 """
-anchors.py — Two-hand Holo Motion anchor extraction and fail-safe handling.
+anchors.py — 8-point fingertip anchor extraction for Left and Right hands.
 
-Responsibility: Redefine the 4 anchor points based on Left and Right hands:
-- Top-Left (TL): Left Hand Index Tip (8)
-- Top-Right (TR): Right Hand Index Tip (8)
-- Bottom-Right (BR): Right Hand Thumb Tip (4)
-- Bottom-Left (BL): Left Hand Thumb Tip (4)
+Responsibility: Extract 8 fingertip landmarks (Thumb=4, Index=8, Middle=12, Ring=16)
+from both hands to control the 3D perspective cube.
 """
 
 from __future__ import annotations
 
-# Landmark indices
-THUMB_TIP = 4
-INDEX_TIP = 8
+import numpy as np
 
-# Minimum visibility/presence threshold.
+# Landmark indices to extract
+CUBE_LMS = [4, 8, 12, 16]  # Thumb, Index, Middle, Ring
 _MIN_PRESENCE = 0.5
 
 
-def extract_two_hand_anchors(
+def extract_cube_anchors(
     result,
     frame_w: int,
     frame_h: int,
     min_presence: float = _MIN_PRESENCE,
-) -> list[tuple[int, int]] | None:
+) -> tuple[list[np.ndarray], list[np.ndarray]] | None:
     """
-    Extract 4-point anchors from Left and Right hand landmarks.
+    Extract 8 control points (Thumb, Index, Middle, Ring) for Left and Right hands.
 
-    Order of returned corners (clockwise for warpPerspective):
-    [Top-Left, Top-Right, Bottom-Right, Bottom-Left]
-
-    Top-Left:     Left Hand Index (8)
-    Top-Right:    Right Hand Index (8)
-    Bottom-Right: Right Hand Thumb (4)
-    Bottom-Left:  Left Hand Thumb (4)
+    Args:
+        result:       HandLandmarkerResult.
+        frame_w:      Frame width.
+        frame_h:      Frame height.
+        min_presence: Presence threshold.
 
     Returns:
-        List of exactly 4 (x, y) pixel coordinates, or None if either hand is
-        missing or landmark presence is too low.
+        Tuple of (left_pts, right_pts) where each list contains 4 numpy arrays
+        representing [x, y, z] coordinates in pixel scale, or None if hands are missing.
     """
-    # Fail-safe: We need at least 2 hands detected to form a quad.
     if not result.hand_landmarks or len(result.hand_landmarks) < 2:
         return None
 
-    left_hand_lms = None
-    right_hand_lms = None
+    left_lms = None
+    right_lms = None
 
     # Identify hands based on MediaPipe handedness classification
     for i, hand_lms in enumerate(result.hand_landmarks):
@@ -54,29 +47,29 @@ def extract_two_hand_anchors(
         hand_type = result.handedness[i][0].category_name
 
         if hand_type == "Left":
-            left_hand_lms = hand_lms
+            left_lms = hand_lms
         elif hand_type == "Right":
-            right_hand_lms = hand_lms
+            right_lms = hand_lms
 
-    # Both hands must be detected
-    if left_hand_lms is None or right_hand_lms is None:
+    # Both hands must be detected to form a valid 8-point system
+    if left_lms is None or right_lms is None:
         return None
 
-    # Helper to validate and convert a landmark to pixel coords
-    def get_pixel_coords(lm) -> tuple[int, int] | None:
-        presence = getattr(lm, "presence", None)
-        if presence is not None and presence < min_presence:
-            return None
-        return int(lm.x * frame_w), int(lm.y * frame_h)
+    def get_points(lms) -> list[np.ndarray] | None:
+        pts = []
+        for idx in CUBE_LMS:
+            lm = lms[idx]
+            presence = getattr(lm, "presence", None)
+            if presence is not None and presence < min_presence:
+                return None
+            # Scale coordinates relative to pixel frame (Z scaled by width for aspect ratio)
+            pts.append(np.array([lm.x * frame_w, lm.y * frame_h, lm.z * frame_w], dtype=np.float32))
+        return pts
 
-    # Extract the 4 required points
-    tl = get_pixel_coords(left_hand_lms[INDEX_TIP])
-    tr = get_pixel_coords(right_hand_lms[INDEX_TIP])
-    br = get_pixel_coords(right_hand_lms[THUMB_TIP])
-    bl = get_pixel_coords(left_hand_lms[THUMB_TIP])
+    left_pts = get_points(left_lms)
+    right_pts = get_points(right_lms)
 
-    # If any required point is invalid/unreliable, return None
-    if tl is None or tr is None or br is None or bl is None:
+    if left_pts is None or right_pts is None:
         return None
 
-    return [tl, tr, br, bl]
+    return left_pts, right_pts

@@ -35,8 +35,12 @@ def blend_hologram(
     if dest_poly_mask is not None:
         alpha *= (dest_poly_mask / 255.0)
 
-    # Boolean mask: process only pixels that contribute visually
-    mask = alpha > 0.005
+    # Boolean mask: process only pixels that contribute visually AND are inside the polygon ROI
+    if dest_poly_mask is not None:
+        mask = (alpha > 0.005) & (dest_poly_mask > 0)
+    else:
+        mask = alpha > 0.005
+
     if not np.any(mask):
         return
 

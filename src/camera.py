@@ -7,8 +7,7 @@ and provide a clean interface for frame retrieval.
 
 import cv2
 
-
-def init_capture(device_index: int = 0, width: int = 640, height: int = 480) -> cv2.VideoCapture:
+def init_capture(device_index: int = 0, width: int = 1280, height: int = 720) -> cv2.VideoCapture:
     """
     Initialize a cv2.VideoCapture with the given device and resolution.
 

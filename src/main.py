@@ -10,30 +10,29 @@ import time
 import cv2
 import numpy as np
 
+from anchors import extract_cube_anchors
 from camera import init_capture, release_capture
+from geometry import draw_prism, map_fingers_to_prism
 from tracker import create_landmarker, detect
-from anchors import extract_two_hand_anchors
-from geometry import create_placeholder, draw_quad, warp_overlay
 
-# ── Constants ─────────────────────────────────────────────────
 WINDOW_NAME = "NuroTrace"
 FONT = cv2.FONT_HERSHEY_SIMPLEX
-FPS_COLOR = (0, 255, 200)   # Cyan-green, high visibility on any scene.
+FPS_COLOR = (0, 255, 200)
 FPS_POS = (10, 30)
-FPS_SCALE = 0.7
-FPS_THICKNESS = 2
+FPS_SCALE = 0
+FPS_THICKNESS = 0
 
 # Debug landmark rendering.
-LANDMARK_RADIUS = 4
-LANDMARK_COLOR = (0, 255, 0)       # Green dots for all 21 landmarks.
-LANDMARK_THICKNESS = -1            # Filled circle.
-CONNECTION_COLOR = (200, 200, 200) # Light grey for skeleton lines.
-CONNECTION_THICKNESS = 1
+LANDMARK_RADIUS = 0
+LANDMARK_COLOR = (0, 255, 0)  # Green dots for all 21 landmarks.
+LANDMARK_THICKNESS = -1  # Filled circle.
+CONNECTION_COLOR = (200, 200, 200)  # Light grey for skeleton lines.
+CONNECTION_THICKNESS = 0.5
 
 # Anchor (fingertip) rendering — visually distinct from debug landmarks.
-ANCHOR_RADIUS = 8
-ANCHOR_COLOR = (255, 0, 255)       # Magenta — stands out from green.
-ANCHOR_THICKNESS = -1              # Filled circle.
+ANCHOR_RADIUS = 0
+ANCHOR_COLOR = (255, 0, 255)  # Magenta — stands out from green.
+ANCHOR_THICKNESS = -1  # Filled circle.
 ANCHOR_LABEL_COLOR = (255, 255, 255)
 ANCHOR_NAMES = ["TL", "TR", "BR", "BL"]
 
@@ -41,21 +40,40 @@ ANCHOR_NAMES = ["TL", "TR", "BR", "BL"]
 # Defined here to avoid importing mediapipe drawing utils.
 HAND_CONNECTIONS = [
     # Thumb
-    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 1),
+    (1, 2),
+    (2, 3),
+    (3, 4),
     # Index
-    (0, 5), (5, 6), (6, 7), (7, 8),
+    (0, 5),
+    (5, 6),
+    (6, 7),
+    (7, 8),
     # Middle
-    (0, 9), (9, 10), (10, 11), (11, 12),
+    (0, 9),
+    (9, 10),
+    (10, 11),
+    (11, 12),
     # Ring
-    (0, 13), (13, 14), (14, 15), (15, 16),
+    (0, 13),
+    (13, 14),
+    (14, 15),
+    (15, 16),
     # Pinky
-    (0, 17), (17, 18), (18, 19), (19, 20),
+    (0, 17),
+    (17, 18),
+    (18, 19),
+    (19, 20),
     # Palm base
-    (5, 9), (9, 13), (13, 17),
+    (5, 9),
+    (9, 13),
+    (13, 17),
 ]
 
 
-def _landmarks_to_pixels(landmarks, frame_w: int, frame_h: int) -> list[tuple[int, int]]:
+def _landmarks_to_pixels(
+    landmarks, frame_w: int, frame_h: int
+) -> list[tuple[int, int]]:
     """
     Convert normalized MediaPipe landmarks to pixel coordinates.
 
@@ -67,10 +85,7 @@ def _landmarks_to_pixels(landmarks, frame_w: int, frame_h: int) -> list[tuple[in
     Returns:
         List of (px_x, px_y) integer tuples, one per landmark.
     """
-    return [
-        (int(lm.x * frame_w), int(lm.y * frame_h))
-        for lm in landmarks
-    ]
+    return [(int(lm.x * frame_w), int(lm.y * frame_h)) for lm in landmarks]
 
 
 def _draw_landmarks(frame, pixel_coords: list[tuple[int, int]]) -> None:
@@ -95,7 +110,14 @@ def _draw_landmarks(frame, pixel_coords: list[tuple[int, int]]) -> None:
 
     # Draw landmark dots on top.
     for px, py in pixel_coords:
-        cv2.circle(frame, (px, py), LANDMARK_RADIUS, LANDMARK_COLOR, LANDMARK_THICKNESS, cv2.LINE_AA)
+        cv2.circle(
+            frame,
+            (px, py),
+            LANDMARK_RADIUS,
+            LANDMARK_COLOR,
+            LANDMARK_THICKNESS,
+            cv2.LINE_AA,
+        )
 
 
 def run() -> None:
@@ -103,10 +125,6 @@ def run() -> None:
 
     cap = init_capture(device_index=0, width=640, height=480)
     landmarker = create_landmarker(num_hands=2)
-
-    # Create the placeholder overlay ONCE (not per-frame).
-    placeholder = create_placeholder()
-    print(f"[NuroTrace] Placeholder: {placeholder.shape} BGRA")
 
     prev_time = time.perf_counter()
     fps = 0.0
@@ -135,31 +153,33 @@ def run() -> None:
 
             # ── Draw debug landmarks ──────────────────────────
             if result.hand_landmarks:
-                for hand_lms in result.hand_landmarks:
-                    pixel_coords = _landmarks_to_pixels(hand_lms, frame_w, frame_h)
-                    _draw_landmarks(frame, pixel_coords)
+                # for hand_lms in result.hand_landmarks:
+                #     pixel_coords = _landmarks_to_pixels(hand_lms, frame_w, frame_h)
+                #     _draw_landmarks(frame, pixel_coords)
 
-                # ── Extract Two-Hand Holo Motion Anchors ───────
-                anchors = extract_two_hand_anchors(result, frame_w, frame_h)
+                # ── Extract 8-Point Prism Anchors ─────────────
+                cube_data = extract_cube_anchors(result, frame_w, frame_h)
 
-                if anchors is not None:
-                    # Draw hologram quad outline + warp perspective overlay.
-                    draw_quad(frame, anchors)
-                    warp_overlay(frame, placeholder, anchors)
+                if cube_data is not None:
+                    left_pts, right_pts = cube_data
 
-                    # Draw anchor points (larger, magenta) on top.
-                    for i, (ax, ay) in enumerate(anchors):
+                    # Map fingertips directly to prism vertices
+                    projected_pts, depths = map_fingers_to_prism(left_pts, right_pts)
+
+                    # Render filled faces + wireframe edges
+                    draw_prism(frame, projected_pts, depths)
+
+                    # Draw the 8 control-point circles as visual feedback
+                    all_ctrl_pts = left_pts + right_pts
+                    for pt in all_ctrl_pts:
+                        px, py = int(pt[0]), int(pt[1])
                         cv2.circle(
-                            frame, (ax, ay),
-                            ANCHOR_RADIUS, ANCHOR_COLOR,
-                            ANCHOR_THICKNESS, cv2.LINE_AA,
-                        )
-                        # Label each anchor.
-                        cv2.putText(
-                            frame, ANCHOR_NAMES[i],
-                            (ax + 10, ay - 5),
-                            FONT, 0.4, ANCHOR_LABEL_COLOR,
-                            1, cv2.LINE_AA,
+                            frame,
+                            (px, py),
+                            ANCHOR_RADIUS,
+                            ANCHOR_COLOR,
+                            ANCHOR_THICKNESS,
+                            cv2.LINE_AA,
                         )
 
             # ── FPS calculation (wall-clock delta) ────────────
